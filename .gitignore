@@ -65,7 +65,12 @@ Desktop.ini
 *.swo
 qwen3_env/
 moss_env/
+firered_env/
 .pip_cache/
+*.lnk
+jieba.cache
+autoclip_worker_*/
+configs/asr_dict_pending.json
 
 # Local ASR benchmark scratch dirs (large media + derived json)
 _asr_bench/

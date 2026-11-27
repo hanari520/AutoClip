@@ -8,8 +8,8 @@
     "burn_danmu": false
   },
   "step2_subtitle": {
-    "engine": "portable",
-    "model": "paraformer-zh",
+    "engine": "firered",
+    "model": "FireRedASR2-AED",
     "language": "zh",
     "vad": true,
     "speaker_diarization": false
@@ -24,8 +24,8 @@
   "step5_burn": {
     "enabled": false,
     "skip_asr": false,
-    "engine": "qwen3",
-    "model": "Qwen3-ASR-1.7B",
+    "engine": "firered",
+    "model": "FireRedASR2-AED",
     "language": "zh",
     "vad": true,
     "font": "抖音美好体.otf",

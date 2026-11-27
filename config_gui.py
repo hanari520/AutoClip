@@ -347,8 +347,8 @@ class ConfigApp:
 
     def _build_step2(self, f):
         la, ra = self._row2(f, "引擎", "模型")
-        self.s2_engine = self._combo(la, ["funasr", "whisper", "belle"]); self.s2_engine.pack(fill="x")
-        self.s2_model = self._combo(ra, ["SenseVoiceSmall", "large-v3-turbo"]); self.s2_model.pack(fill="x")
+        self.s2_engine = self._combo(la, ["portable", "funasr", "whisper", "belle", "qwen3", "moss", "firered"]); self.s2_engine.pack(fill="x")
+        self.s2_model = self._combo(ra, ["SenseVoiceSmall", "large-v3-turbo", "Qwen3-ASR-1.7B", "Qwen3-ASR-0.6B", "FireRedASR2-AED"]); self.s2_model.pack(fill="x")
 
         la, ra = self._row2(f, "语言", "VAD")
         self.s2_lang = self._entry(la, "zh"); self.s2_lang.pack(fill="x")
@@ -369,8 +369,8 @@ class ConfigApp:
 
     def _build_step5(self, f):
         la, ra = self._row2(f, "字幕引擎", "模型")
-        self.s5_engine = self._combo(la, ["whisper", "funasr", "belle"]); self.s5_engine.pack(fill="x")
-        self.s5_model = self._combo(ra, ["large-v3-turbo", "SenseVoiceSmall"]); self.s5_model.pack(fill="x")
+        self.s5_engine = self._combo(la, ["whisper", "portable", "funasr", "belle", "qwen3", "moss", "firered"]); self.s5_engine.pack(fill="x")
+        self.s5_model = self._combo(ra, ["large-v3-turbo", "SenseVoiceSmall", "Qwen3-ASR-1.7B", "Qwen3-ASR-0.6B", "FireRedASR2-AED"]); self.s5_model.pack(fill="x")
 
         la, ra = self._row2(f, "语言", "VAD")
         self.s5_lang = self._entry(la, "zh"); self.s5_lang.pack(fill="x")

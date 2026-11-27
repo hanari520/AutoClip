@@ -93,7 +93,8 @@ def extract_wav_16k(input_path, wav_path):
         '-vn', '-ac', '1', '-ar', '16000', '-acodec', 'pcm_s16le', wav_path,
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True,
-                          encoding='utf-8', errors='replace', shell=False)
+                          encoding='utf-8', errors='replace', shell=False,
+                          creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0))
     if proc.returncode != 0 or not os.path.isfile(wav_path) or os.path.getsize(wav_path) < 100:
         raise RuntimeError(f'ffmpeg audio extract failed: {(proc.stderr or "")[-300:]}')
     ffprobe = os.path.join(os.path.dirname(ffmpeg), 'ffprobe.exe')
@@ -102,7 +103,8 @@ def extract_wav_16k(input_path, wav_path):
     probe = subprocess.run(
         [ffprobe, '-v', 'quiet', '-show_entries', 'format=duration',
          '-of', 'default=noprint_wrappers=1:nokey=1', wav_path],
-        capture_output=True, text=True, encoding='utf-8', errors='replace', shell=False)
+        capture_output=True, text=True, encoding='utf-8', errors='replace', shell=False,
+        creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0))
     try:
         duration = float(probe.stdout.strip())
     except Exception:

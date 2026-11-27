@@ -155,6 +155,7 @@ class FunASRTranscriber:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=60,
+                creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
             )
             return proc.returncode == 0
         except subprocess.TimeoutExpired:
@@ -261,6 +262,7 @@ class FunASRTranscriber:
                 encoding='utf-8',
                 errors='replace',
                 env={**os.environ, 'PYTHONUNBUFFERED': '1'},
+                creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
             )
 
             result_json = None
@@ -374,6 +376,7 @@ class FunASRTranscriber:
                 encoding='utf-8',
                 errors='replace',
                 env={**os.environ, 'PYTHONUNBUFFERED': '1'},
+                creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
             )
 
             item_results = {}

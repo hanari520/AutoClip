@@ -134,7 +134,10 @@ def generate_clip(video_path, output_path, start_time, end_time, title):
     ]
     
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8')
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, encoding='utf-8',
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
+        )
         if result.returncode == 0:
             print(f"  [OK] 切片生成成功: {os.path.basename(output_path)}")
             return True

@@ -342,7 +342,8 @@ def detect_video_info(video_path):
         result = subprocess.run([
             'ffprobe', '-v', 'quiet', '-print_format', 'json',
             '-show_streams', '-show_format', video_path
-        ], capture_output=True, text=True, encoding='utf-8')
+        ], capture_output=True, text=True, encoding='utf-8',
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0))
         info = json.loads(result.stdout)
         w = h = dur = None
         for stream in info.get('streams', []):
@@ -370,7 +371,10 @@ def extract_frame(video_path, timestamp_sec, output_path):
         'ffmpeg', '-ss', str(timestamp_sec), '-i', video_path,
         '-frames:v', '1', '-update', '1', '-q:v', '2', '-y', output_path
     ]
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    result = subprocess.run(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
+    )
     if result.returncode != 0:
         err = result.stderr.decode('utf-8', errors='replace').strip()
         # 只打印最后一行有意义的信息

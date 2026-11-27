@@ -96,6 +96,7 @@ class MossTranscriber:
                 encoding='utf-8',
                 errors='replace',
                 env=env,
+                creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
             )
 
             result_json = None

@@ -79,6 +79,7 @@ def run_cmd(cmd, step_name, cwd=None):
             text=True,
             encoding='utf-8',
             errors='replace',
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
         )
         if result.returncode == 0:
             print(f"\n✅ {step_name} 完成")
@@ -311,6 +312,9 @@ def run_step2_subtitles(input_dir, cfg):
         # Qwen3-ASR: models/ 下本地模型，主播配置 model 字段可指定 1.7B/0.6B
         if model in ('Qwen3-ASR-1.7B', 'Qwen3-ASR-0.6B'):
             cmd.extend(['--qwen3-model', model])
+        if not s2.get('punc', True):
+            cmd.append('--no-punc')
+    elif engine == 'firered':
         if not s2.get('punc', True):
             cmd.append('--no-punc')
     elif engine == 'belle':
@@ -704,6 +708,7 @@ def run_upload(input_dir, cfg):
             text=True,
             encoding='utf-8',
             errors='replace',
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
         )
 
         if result.returncode == 0:

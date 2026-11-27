@@ -94,6 +94,7 @@ def convert_one(flv_path, ffmpeg_path, overwrite=False, keep_source=False):
         errors="replace",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
     )
     if result.returncode != 0:
         if os.path.exists(tmp_path):

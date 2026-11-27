@@ -35,8 +35,8 @@ def parse_args():
     parser.add_argument('--verbose', '-v', action='store_true',
                         help='显示详细进度')
     parser.add_argument('--engine', '-e', type=str, default='portable',
-                        choices=['portable', 'whisper', 'funasr', 'belle', 'qwen3', 'moss'],
-                        help='ASR引擎: portable (GPU便携版推荐) / whisper / funasr / belle / qwen3 / moss')
+                        choices=['portable', 'whisper', 'funasr', 'belle', 'qwen3', 'moss', 'firered'],
+                        help='ASR引擎: portable (GPU便携版推荐) / whisper / funasr / belle / qwen3 / moss / firered')
     parser.add_argument('--funasr-model', type=str, default='sensevoice',
                         help='FunASR模型 (默认: sensevoice)')
     parser.add_argument('--qwen3-model', type=str, default='Qwen3-ASR-1.7B',
@@ -85,6 +85,7 @@ def main():
         'whisper': 'Whisper', 'belle': 'Belle-whisper-large-v3-turbo-zh',
         'qwen3': 'Qwen3-ASR-1.7B + ForcedAligner',
         'moss': 'MOSS-Transcribe-Diarize (转写+说话人分离)',
+        'firered': 'FireRedASR2S (小红书 VAD+AED+Punc)',
     }
     print(f"{engine_display.get(args.engine, args.engine)} 字幕批量生成工具")
     if args.engine in ('portable', 'funasr'):
@@ -95,6 +96,8 @@ def main():
         print(f"模型: models/Qwen3-ASR-1.7B + models/Qwen3-ForcedAligner-0.6B")
     elif args.engine == 'moss':
         print(f"模型: models/MOSS-Transcribe-Diarize-0.9B")
+    elif args.engine == 'firered':
+        print(f"模型: models/FireRedASR2S/FireRedASR2-AED")
     else:
         print(f"模型: {args.model}")
     print("=" * 60)
@@ -181,6 +184,10 @@ def main():
             from moss_transcriber import MossTranscriber
 
             transcriber = MossTranscriber()
+        elif args.engine == 'firered':
+            from firered_transcriber import FireRedTranscriber
+
+            transcriber = FireRedTranscriber()
         else:
             from whisper_transcriber import WhisperTranscriber
 
@@ -257,6 +264,13 @@ def main():
                     video_path,
                     language=args.language,
                     verbose=args.verbose,
+                )
+            elif args.engine == 'firered':
+                transcriber.transcribe_video(
+                    video_path,
+                    language=args.language,
+                    verbose=args.verbose,
+                    punc_enabled=not args.no_punc,
                 )
             elif args.engine == 'moss':
                 result = transcriber.transcribe_video(

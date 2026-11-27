@@ -535,7 +535,10 @@ def extract_audio_to_wav(video_path, output_wav_path):
     ]
     
     print(f"[FFmpeg] 提取音频: {video_path.name}")
-    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(
+        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
+    )
     
     if Path(output_wav_path).exists():
         print(f"[FFmpeg] 音频已提取: {output_wav_path}")

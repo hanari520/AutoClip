@@ -749,6 +749,14 @@ class WorkerThread(QThread):
         elif engine == 'moss':
             # MOSS-Transcribe: models/ 下默认模型目录，无需额外参数
             pass
+        elif engine == 'firered':
+            # FireRedASR2S: models/FireRedASR2S 下默认模型目录
+            if not s2.get('punc', True):
+                cmd.append('--no-punc')
+        elif engine == 'belle':
+            belle_model = s2.get('belle_model', '')
+            if belle_model:
+                cmd.extend(['--model', belle_model])
         else:
             cmd.extend(['--model', s2.get('model', os.path.join(WHISPER_MODEL_DIR, 'large-v3-turbo.pt'))])
             if s2.get('auto_lang'):
@@ -825,6 +833,8 @@ class WorkerThread(QThread):
         shadow_color = s5.get('shadow_color', 'black')
         if s5.get('shadow', False) and shadow_color != 'black':
             cmd.extend(['--shadow-color', shadow_color])
+        if not s5.get('punc', True):
+            cmd.append('--no-punc')
         if skip:
             cmd.append('--skip-asr')
         speed_val = s5.get('speed', 'auto')
@@ -1273,6 +1283,8 @@ class WorkerThread(QThread):
                     cmd.append('--speaker')
             elif engine == 'qwen3':
                 cmd.extend(['--qwen3-model', self.params.get('qwen3_model', 'Qwen3-ASR-1.7B')])
+            elif engine in ('belle', 'moss', 'firered'):
+                pass
             else:
                 cmd.extend(['--model', self.params.get('model', os.path.join(WHISPER_MODEL_DIR, 'large-v3-turbo.pt'))])
                 if self.params.get('auto_lang'):
@@ -2418,7 +2430,7 @@ class AutoClipGUI(QMainWindow):
         
         # 步骤2: 字幕识别
         step2_group, step2_content = self._create_step_container('🎙 步骤2: 字幕识别',
-            '将视频音频转写为 SRT 字幕文件。可选 FunASR（GPU 便携版）、Whisper、Belle 或 Qwen3-ASR。')
+            '将视频音频转写为 SRT 字幕文件。可选 FunASR（GPU 便携版）、Whisper、Belle、Qwen3-ASR、MOSS 或 FireRedASR2S。')
         self._step_groups[2] = step2_group
         step2_layout = QGridLayout(step2_content)
         step2_layout.setSpacing(12)
@@ -2439,6 +2451,7 @@ class AutoClipGUI(QMainWindow):
         self.asr_engine.addItem('Belle (中文优化)', 'belle')
         self.asr_engine.addItem('Qwen3-ASR (Qwen官方本地)', 'qwen3')
         self.asr_engine.addItem('MOSS-Transcribe (转写+说话人分离)', 'moss')
+        self.asr_engine.addItem('FireRedASR2S (小红书 VAD+AED+标点)', 'firered')
         self.asr_engine.currentTextChanged.connect(self.on_engine_changed)
         step2_layout.addWidget(self.asr_engine, 1, 1)
 
@@ -2653,6 +2666,7 @@ class AutoClipGUI(QMainWindow):
         self.subtitle_asr_engine.addItem('Belle (中文优化)', 'belle')
         self.subtitle_asr_engine.addItem('Qwen3-ASR (Qwen官方本地)', 'qwen3')
         self.subtitle_asr_engine.addItem('MOSS-Transcribe (转写+说话人分离)', 'moss')
+        self.subtitle_asr_engine.addItem('FireRedASR2S (小红书 VAD+AED+标点)', 'firered')
         self.subtitle_asr_engine.setCurrentIndex(1)  # 默认 whisper
         self.subtitle_asr_engine.currentTextChanged.connect(self.on_subtitle_engine_changed)
         step5_layout.addWidget(self.subtitle_asr_engine, 2, 1)
@@ -3310,11 +3324,12 @@ class AutoClipGUI(QMainWindow):
         is_belle = (engine_key == 'belle')
         is_qwen3 = (engine_key == 'qwen3')
         is_moss = (engine_key == 'moss')
+        is_firered = (engine_key == 'firered')
 
         params = {
             'input_dir': self.whisper_input_dir.text(),
             'language': self.whisper_lang.currentText(),
-            'engine': 'qwen3' if is_qwen3 else ('belle' if is_belle else ('portable' if is_funasr else ('moss' if is_moss else 'whisper'))),
+            'engine': 'portable' if is_funasr else engine_key,
         }
 
         if is_belle:
@@ -3324,6 +3339,9 @@ class AutoClipGUI(QMainWindow):
             params['qwen3_model'] = self.qwen3_model.currentData() or 'Qwen3-ASR-1.7B'
         elif is_moss:
             # MOSS 使用 models/ 下默认模型目录，无需额外参数
+            pass
+        elif is_firered:
+            # FireRedASR2S 使用 models/FireRedASR2S 下默认模型目录，无需额外参数
             pass
         elif is_funasr:
             params['funasr_model'] = self.funasr_model.currentData() or 'sensevoice'
@@ -3380,6 +3398,9 @@ class AutoClipGUI(QMainWindow):
         elif engine_key == 'moss':
             # MOSS 忽略 --asr-model，仅用于日志展示
             asr_model = 'MOSS-Transcribe-Diarize-0.9B'
+        elif engine_key == 'firered':
+            # FireRedASR2S 使用 models/FireRedASR2S/FireRedASR2-AED
+            asr_model = 'FireRedASR2-AED'
         elif is_funasr:
             asr_model = self.subtitle_asr_model.currentData() or 'sensevoice'
         else:
@@ -4352,6 +4373,7 @@ class AutoClipGUI(QMainWindow):
             'upload_source': self.upload_source.text(),
             'upload_no_reprint': self.upload_no_reprint.isChecked(),
             # Step 2 字幕识别
+            'asr_engine': self.asr_engine.currentData(),
             'funasr_model': self.funasr_model.currentData(),
             'funasr_speaker': self.funasr_speaker.isChecked(),
             # Step 5 字幕烧录 - 引擎与模型
@@ -4431,7 +4453,11 @@ class AutoClipGUI(QMainWindow):
         self.upload_source.setText(cfg.get('upload_source', ''))
         self.upload_no_reprint.setChecked(cfg.get('upload_no_reprint', True))
         
-        # Step 2 字幕识别 - FunASR 模型
+        # Step 2 字幕识别 - 引擎与 FunASR 模型
+        step2_engine = cfg.get('asr_engine', 'funasr')
+        idx = self.asr_engine.findData(step2_engine)
+        if idx >= 0:
+            self.asr_engine.setCurrentIndex(idx)
         funasr_m = cfg.get('funasr_model', 'sensevoice')
         idx = self.funasr_model.findData(funasr_m)
         if idx >= 0:

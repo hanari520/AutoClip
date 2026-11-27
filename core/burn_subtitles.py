@@ -29,7 +29,8 @@ def detect_video_resolution(video_path):
         result = subprocess.run([
             'ffprobe', '-v', 'quiet', '-print_format', 'json',
             '-show_streams', video_path
-        ], capture_output=True, text=True, encoding='utf-8')
+        ], capture_output=True, text=True, encoding='utf-8',
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0))
         info = json.loads(result.stdout)
         for stream in info.get('streams', []):
             if stream.get('codec_type') == 'video':
@@ -64,7 +65,8 @@ def detect_hardware_encoder(speed="auto"):
     try:
         result = subprocess.run(
             ["ffmpeg", "-hide_banner", "-encoders"],
-            capture_output=True, text=True, encoding="utf-8", timeout=10
+            capture_output=True, text=True, encoding="utf-8", timeout=10,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
         )
         available = result.stdout + result.stderr
         for codec, profile in ENCODER_PROFILES.items():
@@ -129,6 +131,7 @@ def run_ffmpeg_with_progress(cmd, duration, label="FFmpeg"):
         encoding="utf-8",
         errors="replace",
         bufsize=1,
+        creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
     )
     last_lines = []
     last_percent = -1
@@ -380,7 +383,7 @@ def main():
     parser.add_argument('--srt-dir', help='SRT 输出目录（默认: 与切片同目录）')
     # ASR 参数
     parser.add_argument('--asr-engine', default='portable',
-                        choices=['portable', 'direct', 'whisper', 'belle', 'qwen3', 'moss'],
+                        choices=['portable', 'direct', 'whisper', 'belle', 'qwen3', 'moss', 'firered'],
                         help='ASR 引擎 (default: portable)')
     parser.add_argument('--asr-model', default='sensevoice',
                         help='ASR 模型 (default: sensevoice)')
@@ -442,6 +445,9 @@ def main():
         elif args.asr_engine == 'moss':
             from moss_transcriber import MossTranscriber
             transcriber = MossTranscriber(device=args.asr_device)
+        elif args.asr_engine == 'firered':
+            from firered_transcriber import FireRedTranscriber
+            transcriber = FireRedTranscriber(device=args.asr_device)
         else:
             transcriber = FunASRTranscriber(
                 model_name=args.asr_model,
@@ -623,6 +629,16 @@ def main():
                         seg = result.get('segments', 0)
                         rt = result.get('transcribe_time', 0)
                         print(f"   ✅ Qwen3-ASR 完成: {seg} 条字幕 ({rt:.1f}s)")
+                elif args.asr_engine == 'firered':
+                    result = transcriber.transcribe_video(
+                        mp4_path, srt_path,
+                        language=args.asr_language,
+                        verbose=False,
+                        punc_enabled=not args.no_punc,
+                    )
+                    seg = result.get('segments', 0) if isinstance(result, dict) else 0
+                    rt = result.get('transcribe_time', 0) if isinstance(result, dict) else 0
+                    print(f"   ✅ FireRedASR2S 完成: {seg} 条字幕 ({rt:.1f}s)")
                 elif args.asr_engine == 'moss':
                     result = transcriber.transcribe_video(
                         mp4_path, srt_path,
@@ -663,7 +679,8 @@ def main():
         probe = subprocess.run([
             'ffprobe', '-v', 'quiet', '-print_format', 'json',
             '-show_format', '-show_streams', mp4_path
-        ], capture_output=True, text=True, encoding='utf-8')
+        ], capture_output=True, text=True, encoding='utf-8',
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0))
         duration = 60
         vid_width, vid_height = None, None
         try:

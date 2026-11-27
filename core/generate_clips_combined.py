@@ -251,7 +251,8 @@ def get_video_duration(video_path):
         result = subprocess.run(
             ['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
              '-of', 'default=noprint_wrappers=1:nokey=1', video_path],
-            capture_output=True, text=True, timeout=20
+            capture_output=True, text=True, timeout=20,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
         )
         if result.returncode == 0 and result.stdout.strip():
             return float(result.stdout.strip())
@@ -512,8 +513,29 @@ def load_speaker_data(speaker_path):
         return {}
 
 
-def format_subtitles_for_prompt(subtitles, max_length=50000, emotion_data=None, speaker_data=None):
-    """格式化字幕为提示词文本，包含情绪和说话人信息"""
+def _build_danmu_markers(danmaku_data, window_size=10, min_count=8):
+    """按时间窗汇总弹幕高密度峰值及代表词，供内联注入 LLM 字幕流"""
+    if not danmaku_data:
+        return {}
+    from collections import Counter
+    buckets = defaultdict(list)
+    for d in danmaku_data:
+        sec = int(d.get('time', 0) // window_size) * window_size
+        txt = str(d.get('text', '')).strip()
+        if txt:
+            buckets[sec].append(txt)
+    markers = {}
+    for sec, texts in buckets.items():
+        if len(texts) < min_count:
+            continue
+        top_words = [w for w, _ in Counter(texts).most_common(3)]
+        sample_str = "/".join(w[:12] for w in top_words)
+        markers[sec] = f"[🔥弹幕{len(texts)}条: {sample_str}]"
+    return markers
+
+
+def format_subtitles_for_prompt(subtitles, max_length=50000, emotion_data=None, speaker_data=None, danmaku_data=None):
+    """格式化字幕为提示词文本，包含情绪、说话人与弹幕峰值信息"""
     lines = []
     current_length = 0
     
@@ -540,10 +562,23 @@ def format_subtitles_for_prompt(subtitles, max_length=50000, emotion_data=None, 
                 text = seg.get('text', '')
                 lines.append(f"    [{seconds_to_time(int(start))}] {text}")
         lines.append("")
+
+    # 预处理弹幕峰值标记（每 10s 窗口内联插入字幕流）
+    danmu_markers = _build_danmu_markers(danmaku_data) if danmaku_data else {}
+    emitted_windows = set()
     
     # 添加字幕内容
     lines.append("【字幕内容】")
     for sub in subtitles:
+        if danmu_markers:
+            sub_sec = parse_srt_time(sub['start'])
+            win = int(sub_sec // 10) * 10
+            if win in danmu_markers and win not in emitted_windows:
+                emitted_windows.add(win)
+                dm_line = f"[{seconds_to_time(win)}] {danmu_markers[win]}"
+                if current_length + len(dm_line) <= max_length:
+                    lines.append(dm_line)
+                    current_length += len(dm_line) + 1
         line = f"[{sub['start']} --> {sub['end']}] {sub['text']}"
         if current_length + len(line) > max_length:
             break
@@ -663,6 +698,117 @@ def sanitize_llm_text_fields(clips):
             if isinstance(val, str) and "'" in val:
                 clip[field] = val.replace("'", "’")
     return clips
+
+
+def extract_clips_and_corrections(response_text):
+    """从 LLM 响应中解析切片列表与可选的 ASR 纠错候补。
+
+    同时兼容：
+    1. 新格式 JSON 对象: {"clips": [...], "asr_corrections": [...]}
+    2. 旧格式 JSON 数组: [...]
+    """
+    if not response_text:
+        return [], []
+
+    def _unpack(obj):
+        if isinstance(obj, dict):
+            clips = obj.get('clips') or obj.get('highlights') or []
+            corrections = obj.get('asr_corrections') or obj.get('corrections') or []
+            if isinstance(clips, list):
+                return sanitize_llm_text_fields(clips), (corrections if isinstance(corrections, list) else [])
+        if isinstance(obj, list):
+            return sanitize_llm_text_fields(obj), []
+        return None, None
+
+    # 1. 直接解析整段文本
+    try:
+        clips, corr = _unpack(json.loads(response_text))
+        if clips is not None:
+            return clips, corr
+    except Exception:
+        pass
+
+    # 2. Markdown 代码块（对象优先，再数组）
+    for pattern in (r'```(?:json)?\s*(\{.*?\})\s*```', r'```(?:json)?\s*(\[.*?\])\s*```'):
+        m = re.search(pattern, response_text, re.S)
+        if m:
+            try:
+                clips, corr = _unpack(json.loads(m.group(1)))
+                if clips is not None:
+                    return clips, corr
+            except Exception:
+                pass
+
+    # 3. 裸 JSON 对象（含 "clips" 字段）
+    obj_m = re.search(r'(\{.*"clips"\s*:.*\})', response_text, re.S)
+    if obj_m:
+        try:
+            clips, corr = _unpack(json.loads(obj_m.group(1)))
+            if clips is not None:
+                return clips, corr
+        except Exception:
+            pass
+
+    # 4. 回退到旧数组解析
+    return extract_json_from_response(response_text), []
+
+
+def snap_clip_timestamps_to_srt(clips, subtitles, video_duration=None, snap_window=6.0, pad=0.5):
+    """将 LLM 估算的高光时间段自动吸附到真实 SRT 句首/句尾边界，并过滤异常区间。"""
+    if not clips or not subtitles:
+        return clips
+    cues = []
+    for sub in subtitles:
+        try:
+            s = parse_srt_time(sub['start'])
+            e = parse_srt_time(sub['end'])
+            if e > s:
+                cues.append((s, e))
+        except Exception:
+            continue
+    if not cues:
+        return clips
+
+    cleaned = []
+    for clip in clips:
+        ts = str(clip.get('timestamp', '')).strip()
+        if '-' not in ts:
+            cleaned.append(clip)
+            continue
+        try:
+            s_str, e_str = ts.split('-', 1)
+            start_s = float(time_to_seconds(s_str.strip()))
+            end_s = float(time_to_seconds(e_str.strip()))
+        except Exception:
+            cleaned.append(clip)
+            continue
+
+        if end_s <= start_s or (end_s - start_s) < 8:
+            continue
+
+        # Start 向前吸附到覆盖或紧邻的完整句首
+        best_start = start_s
+        for cs, ce in cues:
+            if cs <= start_s <= ce or (start_s - snap_window <= cs <= start_s + 2.0):
+                best_start = cs
+                break
+        snapped_start = max(0.0, best_start - pad)
+
+        # End 向后吸附到覆盖或紧邻的完整句尾
+        best_end = end_s
+        for cs, ce in reversed(cues):
+            if cs <= end_s <= ce or (end_s - 2.0 <= ce <= end_s + snap_window):
+                best_end = ce
+                break
+        snapped_end = best_end + pad
+        if video_duration and video_duration > 0:
+            snapped_end = min(float(video_duration), snapped_end)
+        if snapped_end <= snapped_start + 5:
+            continue
+
+        clip['timestamp'] = f"{seconds_to_time(int(snapped_start))}-{seconds_to_time(int(round(snapped_end)))}"
+        cleaned.append(clip)
+    return cleaned
 
 
 def extract_json_from_response(response_text):
@@ -1289,8 +1435,17 @@ def run_llm_mode(config, matched_files):
     
     print(f"[信息] 共 {len(valid_files)} 个文件需要分析")
     print("[优化] 使用并发处理加速...\n")
-    
+
+    # 预加载 ASR 纠错器（含当前主播专属词典），仅内存清洗给 LLM，不改动原 SRT 文件
+    corrector = None
+    try:
+        from ASRCorrector import FileBasedCorrector
+        corrector = FileBasedCorrector(streamer_name=config.get('streamer_name'))
+    except Exception as e:
+        print(f"[提示] 跳过内存预纠错: {e}")
+
     all_segments = []
+    all_corrections = []
     failed_files = []
     completed_count = 0
     
@@ -1303,6 +1458,16 @@ def run_llm_mode(config, matched_files):
         
         srt_path = os.path.join(config['input_dir'], item['srt'])
         subtitles = parse_srt_file(srt_path)
+        if corrector is not None:
+            for sub in subtitles:
+                sub['text'] = corrector.correct_text(sub['text'])
+
+        # 加载匹配弹幕（如有），用于向字幕流内联注入高能弹幕提示
+        danmaku_data = None
+        if item.get('ass'):
+            ass_path = os.path.join(config['input_dir'], item['ass'])
+            if os.path.exists(ass_path):
+                danmaku_data = load_danmaku(ass_path)
         
         # 加载情绪数据（如果存在）
         emotion_data = None
@@ -1325,7 +1490,9 @@ def run_llm_mode(config, matched_files):
             if speaker_data:
                 print(f"  [FunASR] {item['video']} 说话人: {len(speaker_data)} 个")
         
-        subtitle_text = format_subtitles_for_prompt(subtitles, emotion_data=emotion_data, speaker_data=speaker_data)
+        subtitle_text = format_subtitles_for_prompt(
+            subtitles, emotion_data=emotion_data, speaker_data=speaker_data, danmaku_data=danmaku_data
+        )
         
         # 构建情绪提示
         emotion_hint = ""
@@ -1353,27 +1520,42 @@ def run_llm_mode(config, matched_files):
 2. timestamp格式为 "HH:MM:SS-HH:MM:SS"
 3. 请只从这个文件中提取高光片段
 {clip_count_hint}
-5. 如果提供了情绪数据，请优先关注情绪高涨（兴奋、开心、惊讶）的片段
-6. 如果提供了说话人数据，请优先关注主播本人说话的片段
+5. 如果字幕中出现 `[🔥弹幕N条: ...]` 标记，说明该时段直播间观众反应强烈，请重点结合上下文判断是否为名场面
+6. 如果提供了情绪数据，请优先关注情绪高涨（兴奋、开心、惊讶）的片段
+7. 如果提供了说话人数据，请优先关注主播本人说话的片段
+8. 如在字幕中发现明显的语音识别同音错词（仅限2字以上人名/专属梗词/高频专有名词，不要提日常单字词），请顺带放入 `asr_corrections` 字段
 
-请严格按照JSON数组格式输出结果。"""
+### 输出格式
+请输出 JSON 对象（不要输出额外解释）：
+```json
+{{
+  "clips": [ ...原高光切片对象列表... ],
+  "asr_corrections": [
+    {{"wrong": "字幕中的误识别词", "right": "正确写法", "context": "所在原句片段"}}
+  ]
+}}
+```"""
         
         response = call_llm_api(prompt, config['llm'])
         clips = []
+        corrections = []
         api_failed = response is None
         if not api_failed:
-            clips = extract_json_from_response(response)
+            clips, corrections = extract_clips_and_corrections(response)
             for clip in clips:
                 clip['segment'] = item['prefix']
             # 过滤 LLM 误输出的格式模板（如 timestamp="HH:MM:SS-HH:MM:SS"）
             clips = [c for c in clips if not _is_template_timestamp(c.get('timestamp', ''))]
+            # 将时间戳自动吸附到真实 SRT 句边界，避免切在半句话中间
+            clips = snap_clip_timestamps_to_srt(clips, subtitles, video_duration=duration_s)
         else:
             failed_files.append(item['video'])
 
         completed_count += 1
-        result_tag = "❌ API调用失败（已自动重试仍失败）" if api_failed else f"{len(clips)} 个片段"
+        corr_note = f" (+{len(corrections)} 条纠错候补)" if corrections else ""
+        result_tag = "❌ API调用失败（已自动重试仍失败）" if api_failed else f"{len(clips)} 个片段{corr_note}"
         print(f"  [{completed_count}/{len(valid_files)}] {item['video']} -> {result_tag}")
-        return clips
+        return clips, corrections
     
     # 并发执行，最多3个同时请求
     with ThreadPoolExecutor(max_workers=3) as executor:
@@ -1384,11 +1566,23 @@ def run_llm_mode(config, matched_files):
         
         for future in as_completed(future_to_item):
             try:
-                clips = future.result()
+                clips, corrections = future.result()
                 all_segments.extend(clips)
+                if corrections:
+                    all_corrections.extend(corrections)
             except Exception as e:
                 item = future_to_item[future]
                 print(f"  [错误] {item['video']}: {e}")
+
+    # 将本次收集的 ASR 纠错候补写入待审核队列（不直接污染全局 asr_dict.txt）
+    if all_corrections:
+        try:
+            from asr_dict_pending import add_candidates
+            saved_n = add_candidates(all_corrections, streamer=config.get('streamer_name', ''))
+            if saved_n:
+                print(f"\n[ASR 纠错候补] 新增/更新 {saved_n} 条候补词 -> configs/asr_dict_pending.json（可在 Studio GUI 步骤 3 审核入库）")
+        except Exception as e:
+            print(f"\n[警告] 保存 ASR 纠错候补失败: {e}")
     
     print(f"\n[完成] 共提取 {len(all_segments)} 个片段")
     if failed_files:

@@ -27,7 +27,7 @@ LLM_PROVIDER_BASE_URLS = {
 # 注意：DeepSeek 官方已停用 deepseek-chat / deepseek-reasoner（2026-07-24），迁移到 V4 系列。
 LLM_PROVIDER_MODELS = {
     "siliconflow": "deepseek-ai/DeepSeek-V4-Flash",
-    "deepseek": "deepseek-v4-flash",
+    "deepseek": "deepseek-flash",
     "opencode-go": "deepseek-v4-flash",
     "zhipu": "glm-5.3-flash",
     "zhipu-coding": "glm-5.3-flash",
@@ -39,7 +39,7 @@ LLM_PROVIDER_MODEL_OPTIONS = {
         "deepseek-ai/DeepSeek-V4-Pro",
     ],
     "deepseek": [
-        "deepseek-v4-flash",
+        "deepseek-flash",
         "deepseek-v4-pro",
     ],
     "opencode-go": [

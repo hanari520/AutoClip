@@ -247,7 +247,8 @@ def transcribe_sensevoice(video_path, output_path, language, device,
         probe = subprocess.run(
             ['ffprobe', '-v', 'quiet', '-show_entries', 'format=duration',
              '-of', 'default=noprint_wrappers=1:nokey=1', video_path],
-            capture_output=True, text=True, encoding='utf-8', errors='replace'
+            capture_output=True, text=True, encoding='utf-8', errors='replace',
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
         )
         try:
             duration_ms = int(float(probe.stdout.strip()) * 1000)
@@ -318,7 +319,10 @@ def transcribe_sensevoice(video_path, output_path, language, device,
             '-acodec', 'pcm_s16le',
             str(seg_audio),
         ]
-        subprocess.run(ff_cmd, capture_output=True)
+        subprocess.run(
+            ff_cmd, capture_output=True,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
+        )
 
         if not seg_audio.exists() or seg_audio.stat().st_size < 100:
             continue
@@ -683,7 +687,10 @@ def run_batch(manifest_path):
         os.path.exists(p) for p in ['ffmpeg', 'ffmpeg.exe', ffmpeg_path]
     ):
         try:
-            subprocess.run(['ffmpeg', '-version'], capture_output=True, check=True)
+            subprocess.run(
+                ['ffmpeg', '-version'], capture_output=True, check=True,
+                creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
+            )
         except Exception:
             print(json.dumps({
                 'error': 'FFmpeg not found. SenseVoice mode requires ffmpeg for audio extraction.'
@@ -804,7 +811,10 @@ def main():
     ):
         # 检查是否在 PATH 中
         try:
-            subprocess.run(['ffmpeg', '-version'], capture_output=True, check=True)
+            subprocess.run(
+                ['ffmpeg', '-version'], capture_output=True, check=True,
+                creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
+            )
         except Exception:
             print(json.dumps({
                 'error': 'FFmpeg not found. SenseVoice mode requires ffmpeg for audio extraction. '

@@ -57,6 +57,7 @@ def probe_video_duration(video_path, ffmpeg_path):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=20,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
         )
         return max(float(result.stdout.strip()), 0.1)
     except Exception:
@@ -80,6 +81,7 @@ def probe_video_resolution(video_path, ffmpeg_path):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=20,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
         )
         if result.returncode != 0 or not result.stdout.strip():
             return None
@@ -128,6 +130,7 @@ def run_ffmpeg_with_progress(cmd, duration, label="FFmpeg"):
         encoding="utf-8",
         errors="replace",
         bufsize=1,
+        creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
     )
     last_lines = []
     last_percent = -1

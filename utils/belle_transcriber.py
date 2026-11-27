@@ -106,6 +106,7 @@ class BelleTranscriber:
             [_MANAGED_PYTHON, '-u', script_file, video_path, json_output],
             capture_output=True, text=True, timeout=3600,
             encoding='utf-8', errors='replace',
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
         )
 
         # 打印子进程输出

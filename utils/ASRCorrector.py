@@ -1,6 +1,7 @@
+import json
 import re
 import os
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 # ================= 配置区域 =================
 # 在这里填入你要处理的文件夹路径
@@ -9,11 +10,15 @@ TARGET_FOLDER = r""
 # ===========================================
 
 class FileBasedCorrector:
-    def __init__(self):
+    def __init__(self, streamer_name: Optional[str] = None):
         """
         初始化纠错器
+        streamer_name: 可选主播名；传入时会额外加载 configs/streamers/{name}.json 中的 asr_dict 专属词典
         """
+        self.streamer_name = (streamer_name or "").strip()
         self.error_mapping = self._load_dictionary()
+        if self.streamer_name:
+            self._load_streamer_dictionary(self.streamer_name)
         
         # 按键长度降序排序，确保长词优先匹配
         self.sorted_keys = sorted(
@@ -21,7 +26,27 @@ class FileBasedCorrector:
             key=len,
             reverse=True
         )
-        print(f"[OK] 成功加载纠错字典，共 {len(self.sorted_keys)} 条规则。")
+        scope = f"（含主播 {self.streamer_name} 专属词典）" if self.streamer_name else ""
+        print(f"[OK] 成功加载纠错字典{scope}，共 {len(self.sorted_keys)} 条规则。")
+
+    def _load_streamer_dictionary(self, streamer_name: str) -> None:
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        project_root = os.path.dirname(script_dir)
+        cfg_path = os.path.join(project_root, "configs", "streamers", f"{streamer_name}.json")
+        if not os.path.exists(cfg_path):
+            return
+        try:
+            with open(cfg_path, "r", encoding="utf-8-sig") as f:
+                cfg = json.load(f)
+            s_dict = cfg.get("asr_dict")
+            if isinstance(s_dict, dict):
+                for wrong, right in s_dict.items():
+                    w = str(wrong).strip().replace("_", " ")
+                    r = str(right).strip().replace("_", " ")
+                    if w and r and w != r:
+                        self.error_mapping[w] = r
+        except Exception as e:
+            print(f"[WARN] 加载主播 {streamer_name} 专属纠错词典失败: {e}")
 
     def _load_dictionary(self) -> Dict[str, str]:
         """读取txt文件并转为字典（含冲突检测）"""

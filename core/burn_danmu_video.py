@@ -31,6 +31,11 @@ DEFAULT_JOBS = 2
 # 唯一有意义的区别是软编回退慢约 2 倍，所以只在 NVENC 缺失时才用 libx264。
 NVENC_ARGS = ["-c:v", "h264_nvenc", "-preset", "p1", "-rc:v", "vbr", "-cq:v", "23", "-b:v", "0"]
 LIBX264_ARGS = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+# 弹幕滚动由 libass 按每帧时间戳渲染：30fps 源每帧弹幕跳约 5px，滚动一顿一顿。
+# 在 subtitles 前加 fps 滤镜上采样——视频画面是重复帧，但弹幕动画按新时间戳
+# 逐帧重绘，滚动即平滑。源帧率已达目标（容差 0.5）时不加，避免无谓重排时间戳。
+# 代价：libass 渲染帧数翻倍，压制耗时约 1.5-2 倍。--fps 0 可关闭。
+DEFAULT_FPS = 60
 DEFAULT_FFMPEG_BIN = os.environ.get("AUTOCLIP_FFMPEG_BIN", "")
 DEFAULT_FFMPEG = os.path.join(DEFAULT_FFMPEG_BIN, "ffmpeg.exe")
 DEFAULT_BILILIVE_TOOLS_BIN = os.environ.get("AUTOCLIP_BILILIVE_TOOLS_BIN", "")
@@ -103,6 +108,7 @@ def probe_video_duration(video_path, ffmpeg_path):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=20,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
         )
         return max(float(result.stdout.strip()), 0.1)
     except Exception:
@@ -128,6 +134,7 @@ def probe_video_resolution(video_path, ffmpeg_path):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=20,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
         )
         if result.returncode != 0 or not result.stdout.strip():
             return fallback
@@ -158,6 +165,51 @@ def probe_video_resolution(video_path, ffmpeg_path):
         return fallback
 
 
+def probe_video_fps(video_path, ffmpeg_path):
+    """Return the source average fps, falling back to 0.0 when probing fails."""
+    try:
+        result = subprocess.run(
+            [
+                ffprobe_path_for(ffmpeg_path),
+                "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=avg_frame_rate,r_frame_rate",
+                "-of", "json",
+                video_path,
+            ],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=20,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            return 0.0
+
+        def parse_rate(value):
+            try:
+                num, _, den = str(value).partition("/")
+                num = float(num)
+                den = float(den) if den else 1.0
+                return num / den if den else 0.0
+            except (TypeError, ValueError, ZeroDivisionError):
+                return 0.0
+
+        data = json.loads(result.stdout)
+        streams = data.get("streams") or []
+        if not streams:
+            return 0.0
+        # avg_frame_rate 是真实平均帧率（VFR 源也准确）；r_frame_rate 可能虚报。
+        fps = parse_rate(streams[0].get("avg_frame_rate"))
+        if fps <= 0:
+            fps = parse_rate(streams[0].get("r_frame_rate"))
+        return fps
+    except Exception:
+        return 0.0
+
+
 def run_ffmpeg_with_progress(cmd, duration, label="FFmpeg", creationflags=0, tag=""):
     prefix = f"[{tag}] " if tag else ""
     progress_cmd = [cmd[0], "-hide_banner", "-nostats", "-progress", "pipe:1", *cmd[1:]]
@@ -170,7 +222,7 @@ def run_ffmpeg_with_progress(cmd, duration, label="FFmpeg", creationflags=0, tag
         encoding="utf-8",
         errors="replace",
         bufsize=1,
-        creationflags=creationflags,
+        creationflags=(creationflags | (subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)),
     )
     last_lines = []
     last_percent = -1
@@ -288,7 +340,7 @@ def convert_xml_to_ass(xml_path, ass_path, danmaku_factory_path, width=1920, hei
         errors="replace",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        creationflags=creationflags,
+        creationflags=(creationflags | (subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)),
     )
 
 
@@ -307,6 +359,7 @@ def detect_video_encoder(ffmpeg_path):
             encoding="utf-8",
             errors="replace",
             timeout=20,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
         )
         if "h264_nvenc" in (result.stdout or ""):
             return list(NVENC_ARGS)
@@ -332,6 +385,7 @@ def probe_hwaccel(ffmpeg_path, hwaccel="cuda"):
             encoding="utf-8",
             errors="replace",
             timeout=60,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
         )
         return result.returncode == 0
     except Exception:
@@ -339,7 +393,7 @@ def probe_hwaccel(ffmpeg_path, hwaccel="cuda"):
 
 
 def burn_one(mp4_path, xml_path, ffmpeg_path, danmaku_factory_path, overwrite=False, keep_ass=False,
-             priority="below", hwaccel="", encoder_args=None):
+             priority="below", hwaccel="", encoder_args=None, fps=DEFAULT_FPS):
     tag = os.path.basename(mp4_path)
     prefix = f"[{tag}] "
     creationflags = process_creationflags(priority)
@@ -387,12 +441,22 @@ def burn_one(mp4_path, xml_path, ffmpeg_path, danmaku_factory_path, overwrite=Fa
             f"{os.path.splitext(os.path.basename(output_path))[0]}.{uuid.uuid4().hex[:8]}.tmp.mp4",
         )
 
+    video_filters = []
+    target_fps = float(fps or 0)
+    if target_fps > 0:
+        source_fps = probe_video_fps(mp4_path, ffmpeg_path)
+        if source_fps <= 0 or source_fps + 0.5 < target_fps:
+            note = f"{source_fps:.3f}" if source_fps > 0 else "unknown"
+            print(f"{prefix}Upsample {note} fps -> {target_fps:g} fps for smoother danmu scroll")
+            video_filters.append(f"fps={target_fps:g}")
+    video_filters.append(f"subtitles='{ass_filter_path}'")
+
     cmd = [ffmpeg_path, "-hide_banner", "-y"]
     if hwaccel:
         cmd += ["-hwaccel", hwaccel]
     cmd += [
         "-i", mp4_path,
-        "-vf", f"subtitles='{ass_filter_path}'",
+        "-vf", ",".join(video_filters),
         *(encoder_args or NVENC_ARGS),
         "-pix_fmt", "yuv420p",
         "-c:a", "copy",
@@ -429,7 +493,8 @@ def burn_one(mp4_path, xml_path, ffmpeg_path, danmaku_factory_path, overwrite=Fa
 
 
 def burn_danmu_videos(input_dir, ffmpeg_path, danmaku_factory_path, recursive=False, overwrite=False,
-                      keep_ass=False, jobs=DEFAULT_JOBS, priority="below", hwaccel="", encoder_args=None):
+                      keep_ass=False, jobs=DEFAULT_JOBS, priority="below", hwaccel="", encoder_args=None,
+                      fps=DEFAULT_FPS):
     pairs = find_mp4_xml_pairs(input_dir, recursive=recursive)
     if not pairs:
         print("No same-name MP4 + XML pairs found; danmu burn skipped")
@@ -452,6 +517,7 @@ def burn_danmu_videos(input_dir, ffmpeg_path, danmaku_factory_path, recursive=Fa
                 priority=priority,
                 hwaccel=hwaccel,
                 encoder_args=encoder_args,
+                fps=fps,
             )
         except Exception as exc:  # 单文件异常不应带走整批并行任务
             print(f"[{os.path.basename(mp4_path)}] ERROR: {exc}")
@@ -483,6 +549,9 @@ def main():
                         help="child process priority so foreground apps keep the CPU (default below)")
     parser.add_argument("--hwaccel", action="store_true",
                         help="decode on GPU (cuda): ~42%% less CPU but ~25%% slower wall time")
+    parser.add_argument("--fps", type=float, default=DEFAULT_FPS,
+                        help=f"upsample output fps for smoother danmu scroll when the source is lower "
+                             f"(default {DEFAULT_FPS}; 0 disables)")
     args = parser.parse_args()
 
     input_dir = os.path.abspath(args.input_dir)
@@ -511,7 +580,7 @@ def main():
 
     print(f"FFmpeg: {ffmpeg_path}")
     print(f"DanmakuFactory: {danmaku_factory_path}")
-    print(f"Jobs: {args.jobs} | Priority: {args.priority} | Encoder: {encoder_args[1]}"
+    print(f"Jobs: {args.jobs} | Priority: {args.priority} | Encoder: {encoder_args[1]} | Target fps: {args.fps:g}"
           + (f" | Decode: {hwaccel}" if hwaccel else ""))
     return burn_danmu_videos(
         input_dir,
@@ -524,6 +593,7 @@ def main():
         priority=args.priority,
         hwaccel=hwaccel,
         encoder_args=encoder_args,
+        fps=args.fps,
     )
 
 

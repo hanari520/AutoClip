@@ -52,7 +52,8 @@ def get_video_duration(video_path):
         result = subprocess.run(
             ['ffprobe', '-v', 'quiet', '-show_entries', 'format=duration',
              '-of', 'csv=p=0', video_path],
-            capture_output=True, text=True, timeout=30
+            capture_output=True, text=True, timeout=30,
+            creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
         )
         if result.returncode == 0 and result.stdout.strip():
             return float(result.stdout.strip())
